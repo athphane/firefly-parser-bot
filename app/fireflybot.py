@@ -30,8 +30,8 @@ class FireflyParserBot(Client):
         """
         return self.__class__.__name__
 
-    async def start(self):
-        await super().start()
+    async def start(self, *args, **kwargs):
+        await super().start(*args, **kwargs)
 
         for chat in app.TELEGRAM_ADMINS:
             await self.set_bot_commands(
@@ -51,10 +51,10 @@ class FireflyParserBot(Client):
         LOGS.info(f"{self.__class__.__name__} v{self.version} (Layer {layer}) started on @{me.username}.\n"
                   f"Firefly Parser Bot is ready to serve.")
 
-    async def stop(self, *args):
+    async def stop(self, *args, **kwargs):
         """
         Stop function
         :param args:
         """
-        await super().stop()
+        await super().stop(*args, **kwargs)
         LOGS.info(f"{self.__class__.__name__} stopped. Bye.")

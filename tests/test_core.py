@@ -2,13 +2,14 @@ import json
 from datetime import datetime
 from decimal import Decimal
 import unittest
+from unittest.mock import Mock
 
 
 from tests.support import FakeCompletion, TEST_CONFIG, TEST_ROOT
 
 from app.database.vendorsdb import VendorsDB
 from app import CONFIG_PATH, FIREFLY_ERROR_ON_DUPLICATE, LOG_DIR, WORKDIR
-from app.firefly.firefly import FireflyApi
+from app.firefly.firefly import DuplicateTransaction, FireflyApi
 from app.models.parsed_transaction_message import ParsedTransactionMessage
 from app.plugins.foreignsum import calculate_total_usd, fetch_and_process_transactions, parse_arguments
 from app.plugins.incoming_money import _parse_amount
@@ -54,6 +55,18 @@ class CoreLogicTests(unittest.TestCase):
         for invalid in ("0", "-1", "NaN", "Infinity", "not-a-number"):
             with self.assertRaises(ValueError):
                 parse_positive_amount(invalid)
+
+    def test_duplicate_response_identifies_existing_group(self):
+        api = FireflyApi()
+        api.session = Mock()
+        response = api.session.post.return_value
+        response.status_code = 422
+        response.json.return_value = {
+            "errors": {"transactions.0.description": ["Duplicate of transaction #347."]}
+        }
+        with self.assertRaises(DuplicateTransaction) as caught:
+            api.post_json("transactions", {})
+        self.assertTrue(api.transaction_show_url(caught.exception.group_id).endswith("/transactions/show/347"))
 
     def test_firefly_pagination_does_not_mutate_params(self):
         api = object.__new__(FireflyApi)

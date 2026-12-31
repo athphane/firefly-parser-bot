@@ -92,6 +92,27 @@ class TransactionExtractionResult:
     details: Optional[dict]
     completion_data: Optional[str]
     error: Optional[str] = None
+    user_message: Optional[str] = None
+
+
+def extraction_failure(error: Exception) -> TransactionExtractionResult:
+    status = getattr(error, "status_code", None)
+    if status == 402 and AI_PROVIDER == "openrouter":
+        message = (
+            "OpenRouter has insufficient credits. No transaction was saved. "
+            "Add credits at https://openrouter.ai/settings/credits and resend this message."
+        )
+    elif status in (401, 403):
+        message = f"{AI_PROVIDER_NAME} denied access. Check the bot’s API key and permissions, then resend this message."
+    elif status == 429:
+        message = f"{AI_PROVIDER_NAME} is rate limiting requests. Please resend this message later."
+    else:
+        message = "I couldn’t process this message. No transaction was saved. Please try again later."
+    return TransactionExtractionResult(
+        details=None, completion_data=None,
+        error=f"{AI_PROVIDER_NAME} API error: {error}",
+        user_message=message,
+    )
 
 
 def serialize_completion(completion) -> str:
@@ -188,12 +209,7 @@ def extract_transaction_details_from_image(path: str) -> TransactionExtractionRe
             ]),
         ])
     except (APIError, OpenRouterAPIError, ValueError, OSError) as error:
-        LOGS.warning("%s could not generate valid JSON for receipt extraction: %s", AI_PROVIDER_NAME, error)
-        return TransactionExtractionResult(
-            details=None,
-            completion_data=None,
-            error=f"{AI_PROVIDER_NAME} API error: {error}"
-        )
+        return extraction_failure(error)
 
     required_keys = (
         'date', 'time', 'currency', 'amount',
@@ -214,12 +230,7 @@ def extract_transaction_details_from_text(text: str) -> TransactionExtractionRes
             ChatCompletionUserMessageParam(role='user', content=text),
         ])
     except (APIError, OpenRouterAPIError, ValueError, OSError) as error:
-        LOGS.warning("%s could not generate valid JSON for transaction extraction: %s", AI_PROVIDER_NAME, error)
-        return TransactionExtractionResult(
-            details=None,
-            completion_data=None,
-            error=f"{AI_PROVIDER_NAME} API error: {error}"
-        )
+        return extraction_failure(error)
 
     # Card and approval code are genuinely optional; many alerts omit them.
     required_keys = (

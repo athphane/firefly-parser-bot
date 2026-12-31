@@ -152,6 +152,9 @@ class OpenRouterTests(unittest.TestCase):
             self.assertIsNone(result.completion_data)
             self.assertIn('OpenRouter API error', result.error)
             self.assertIn('Insufficient credits', result.error)
+            self.assertIn('https://openrouter.ai/settings/credits', result.user_message)
+            self.assertIn('No transaction was saved', result.user_message)
+            self.assertNotIn('API error', result.user_message)
 
     def test_retries_are_bounded(self):
         requests = []
@@ -166,12 +169,14 @@ class OpenRouterTests(unittest.TestCase):
             result = transaction_utils.extract_transaction_details_from_text('Bank alert')
         self.assertIsNone(result.details)
         self.assertIn('OpenRouter API error', result.error)
+        self.assertIn('rate limiting', result.user_message)
         self.assertEqual(len(requests), 3)
 
     def test_invalid_json_retains_completion_for_error_report(self):
         with self.client(lambda request: self.response('not json')):
             result = transaction_utils.extract_transaction_details_from_text('Bank alert')
         self.assertIsNone(result.details)
+        self.assertIsNone(result.user_message)
         self.assertIn('JSON', result.error)
         self.assertIn('not json', result.completion_data)
         with patch.object(transaction_parser, 'AI_PROVIDER_NAME', 'OpenRouter'):

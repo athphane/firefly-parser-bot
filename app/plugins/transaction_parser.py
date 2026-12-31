@@ -1,13 +1,12 @@
 from pyrogram import filters
-from app.firefly.firefly import FireflyApi
-from io import BytesIO
+from app.firefly.firefly import DuplicateTransaction, FireflyApi
 from decimal import Decimal
 import asyncio
 import logging
 import os
 
 from pyrogram.enums import ChatAction
-from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
+from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 from app import AI_PROVIDER_NAME, FireflyParserBot, TELEGRAM_ADMINS
 from app.models.parsed_transaction_message import ParsedTransactionMessage
 
@@ -22,15 +21,12 @@ from app.plugins.transaction_utils import (
 LOGS = logging.getLogger(__name__)
 
 
-async def reply_with_error_file(message: Message, error_message: str):
-    LOGS.error("Transaction processing error for message %s:\n%s", message.id, error_message)
-    with BytesIO(error_message.encode("utf-8")) as error_file:
-        error_file.name = f"transaction-error-{message.id}.txt"
-        await message.reply_document(
-            error_file,
-            caption="Transaction processing error",
-            reply_to_message_id=message.id
-        )
+async def reply_to_duplicate(message: Message, error: DuplicateTransaction):
+    link = FireflyApi().transaction_show_url(error.group_id)
+    await message.reply(
+        "This transaction is already in Firefly.",
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("View existing transaction", url=link)]]),
+    )
 
 
 def build_error_report(
@@ -43,6 +39,15 @@ def build_error_report(
         sections.append(f"Extraction error:\n{extraction_result.error}")
     sections.append(f"{AI_PROVIDER_NAME} completion data:\n{completion_data}")
     return "\n\n".join(sections)
+
+
+async def reply_to_extraction_failure(message: Message, result: TransactionExtractionResult):
+    LOGS.warning("%s", build_error_report("Extraction failed", result))
+    await message.reply(
+        result.user_message or (
+            "I couldn’t read the transaction details. Please send the full bank message or a clearer receipt."
+        ),
+    )
 
 
 def clear_reply_contexts(user_id: int):
@@ -67,13 +72,7 @@ async def incoming_transaction_message(_, message: Message):
     json_decoded = extraction_result.details
 
     if json_decoded is None:
-        await reply_with_error_file(
-            message,
-            build_error_report(
-                "I could not parse the transaction. Please try again.",
-                extraction_result
-            )
-        )
+        await reply_to_extraction_failure(message, extraction_result)
         return
 
     LOGS.info("Parsed transaction details for text message %s", message.id)
@@ -93,11 +92,13 @@ async def incoming_transaction_message(_, message: Message):
         response = await asyncio.to_thread(
             parsed_transaction_message.create_transaction_on_firefly,
         )
-    except Exception as error:
+    except DuplicateTransaction as error:
+        await reply_to_duplicate(message, error)
+        return
+    except Exception:
         LOGS.exception("Failed to create text transaction")
-        await reply_with_error_file(
-            message,
-            build_error_report(f"Could not create the transaction: {error}", extraction_result),
+        await message.reply(
+            "I couldn’t confirm that Firefly saved this transaction. Please check Firefly before sending it again.",
         )
         return
 
@@ -124,15 +125,12 @@ async def incoming_transaction_message(_, message: Message):
         await message.reply(
             details,
             reply_markup=markup,
-            reply_to_message_id=message.id
         )
         return
-    except Exception as e:
-        details = f"Transaction created, but could not parse details. Error: {e}"
+    except Exception:
         LOGS.exception("Could not parse the created text transaction response")
-        await reply_with_error_file(
-            message,
-            build_error_report(details, extraction_result)
+        await message.reply(
+            "Firefly accepted this transaction, but I couldn’t show its details here.",
         )
         return
 
@@ -154,13 +152,7 @@ async def incoming_transfer_receipt(_, message: Message):
         json_decoded = extraction_result.details
 
         if json_decoded is None:
-            await reply_with_error_file(
-                message,
-                build_error_report(
-                    "I could not parse the transaction. Please try again.",
-                    extraction_result
-                )
-            )
+            await reply_to_extraction_failure(message, extraction_result)
             return
 
         LOGS.info("Parsed transaction details for photo message %s", message.id)
@@ -179,11 +171,13 @@ async def incoming_transfer_receipt(_, message: Message):
                 is_receipt=True,
                 image_path=path,
             )
-        except Exception as error:
+        except DuplicateTransaction as error:
+            await reply_to_duplicate(message, error)
+            return
+        except Exception:
             LOGS.exception("Failed to create receipt transaction")
-            await reply_with_error_file(
-                message,
-                build_error_report(f"Could not create the transaction: {error}", extraction_result),
+            await message.reply(
+                "I couldn’t confirm that Firefly saved this transaction. Please check Firefly before sending it again.",
             )
             return
 
@@ -210,14 +204,11 @@ async def incoming_transfer_receipt(_, message: Message):
             await message.reply(
                 details,
                 reply_markup=markup,
-                reply_to_message_id=message.id
             )
-        except Exception as e:
-            details = f"Transaction created, but could not parse details. Error: {e}"
+        except Exception:
             LOGS.exception("Could not parse the created photo transaction response")
-            await reply_with_error_file(
-                message,
-                build_error_report(details, extraction_result)
+            await message.reply(
+                "Firefly accepted this transaction, but I couldn’t show its details here.",
             )
     finally:
         try:

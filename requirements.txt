@@ -1,5 +1,5 @@
-pyrotgfork==2.2.24
-tgcrypto==1.2.5
+kurigram==2.2.27
+kuricrypt==0.1.2
 pymongo>=4.13,<5
 requests>=2.32,<3
 groq>=0.25,<2

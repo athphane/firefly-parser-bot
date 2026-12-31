@@ -8,6 +8,8 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from pyrogram import StopPropagation
+from pyrogram.enums import ChatType
+from pyrogram.types import Chat, Message
 
 from tests import support
 
@@ -107,6 +109,15 @@ class HandlerRegressionTests(unittest.IsolatedAsyncioTestCase):
         for contexts in vendors.VENDOR_CONTEXTS.values():
             contexts.clear()
         incoming_money._incoming_money_contexts().clear()
+
+    async def test_transaction_reply_targets_original_private_message(self):
+        client = SimpleNamespace(send_message=AsyncMock())
+        msg = Message(client=client, id=42, chat=Chat(id=1, type=ChatType.PRIVATE))
+        result = transaction_utils.TransactionExtractionResult(None, None)
+        with self.assertLogs(transaction_parser.LOGS, level="WARNING"):
+            await transaction_parser.reply_to_extraction_failure(msg, result)
+        client.send_message.assert_awaited_once()
+        self.assertEqual(client.send_message.await_args.kwargs["reply_parameters"].message_id, msg.id)
 
     async def test_empty_foreign_summary_stops_without_reporting_failure(self):
         msg = message(text='/foreignsum Jan 2026')

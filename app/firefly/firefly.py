@@ -15,6 +15,12 @@ from app.models.transaction_models import Account, Budget, Category, Bill
 LOGS = logging.getLogger(__name__)
 
 
+class DuplicateTransaction(RuntimeError):
+    def __init__(self, group_id: str):
+        self.group_id = group_id
+        super().__init__(f"Duplicate of transaction #{group_id}.")
+
+
 class FireflyApi:
     def __init__(self):
         self.base_url = FIREFLY_BASE_URL.rstrip('/')
@@ -121,6 +127,19 @@ class FireflyApi:
         url = self.construct_url(endpoint)
 
         response = self.session.post(url, json=payload, timeout=self.timeout)
+
+        if endpoint == "transactions" and response.status_code == 422:
+            try:
+                body = response.json()
+            except ValueError:
+                body = None
+            errors = body.get("errors") if isinstance(body, dict) else None
+            messages = errors.get("transactions.0.description") if isinstance(errors, dict) else None
+            if isinstance(messages, list):
+                for message in messages:
+                    match = re.fullmatch(r"Duplicate of transaction #([1-9][0-9]*)\.?", str(message))
+                    if match:
+                        raise DuplicateTransaction(match[1])
 
         return self._response_json(response, (200, 201))
 
