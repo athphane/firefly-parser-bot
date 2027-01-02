@@ -110,6 +110,16 @@ class HandlerRegressionTests(unittest.IsolatedAsyncioTestCase):
             contexts.clear()
         incoming_money._incoming_money_contexts().clear()
 
+    async def test_copy_amount_matches_display_without_currency(self):
+        msg = AsyncMock()
+        transaction = {"amount": "45.500000", "currency_code": "MVR"}
+        response = {"data": {"id": "7", "attributes": {"transactions": [transaction]}}}
+        await transaction_parser.reply_to_created_transaction(msg, response)
+        reply = msg.reply.await_args
+        self.assertIn("45.50 MVR", reply.args[0])
+        rows = reply.kwargs["reply_markup"].inline_keyboard
+        self.assertEqual(rows[-1][0].copy_text.text, "45.50")
+
     async def test_transaction_reply_targets_original_private_message(self):
         client = SimpleNamespace(send_message=AsyncMock())
         msg = Message(client=client, id=42, chat=Chat(id=1, type=ChatType.PRIVATE))

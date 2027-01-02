@@ -119,17 +119,22 @@ async def clear_amount_contexts(client, message: Message, user_id: int):
         discard_reply_context(kind, user_id)
 
 
+def transaction_reply_markup(transaction_id: str, link: str, amount: str | None):
+    rows = [
+        [InlineKeyboardButton("🔗 View in Firefly", url=link)],
+        [InlineKeyboardButton("⚙️ Customize Transaction", callback_data=f"{TRANSACTION_ID_PREFIX}{transaction_id}")],
+    ]
+    if amount is not None:
+        rows.append([InlineKeyboardButton("📋 Copy Amount", copy_text=amount)])
+    return InlineKeyboardMarkup(rows)
+
+
 async def get_transaction_details_text(firefly_api, transaction_id: str) -> str:
-    """
-    Fetches and formats transaction details from Firefly API.
+    details, _ = await get_transaction_details(firefly_api, transaction_id)
+    return details
 
-    Args:
-        firefly_api: FireflyApi instance
-        transaction_id: The transaction ID
 
-    Returns:
-        Formatted transaction details text
-    """
+async def get_transaction_details(firefly_api, transaction_id: str) -> tuple[str, str | None]:
     try:
         transaction_data = await asyncio.to_thread(firefly_api.get_json, f"transactions/{transaction_id}")
         inner_transaction = get_inner_transaction(transaction_data)
@@ -141,10 +146,11 @@ async def get_transaction_details_text(firefly_api, transaction_id: str) -> str:
         tags = inner_transaction.get('tags', [])
         tags_text = ', '.join(tags) if tags else 'None'
 
+        amount = f"{parse_positive_amount(inner_transaction.get('amount')):.2f}"
         details = (
             f"**Transaction Details**\n"
             f"**Description:** {inner_transaction.get('description', 'N/A')}\n"
-            f"**Amount:** {parse_positive_amount(inner_transaction.get('amount')):.2f} {inner_transaction.get('currency_code', 'N/A')}\n"
+            f"**Amount:** {amount} {inner_transaction.get('currency_code', 'N/A')}\n"
             f"**Date & Time:** {inner_transaction.get('date', 'N/A')}\n"
             f"**Destination:** {inner_transaction.get('destination_name', 'N/A')}\n"
             f"**Budget:** {budget_name}\n"
@@ -152,10 +158,10 @@ async def get_transaction_details_text(firefly_api, transaction_id: str) -> str:
             f"**Bill:** {bill_name}\n"
             f"**Tags:** {tags_text}\n"
         )
-        return details
+        return details, amount
     except Exception as e:
         LOGS.error(f"Error fetching transaction details: {e}")
-        return "Error fetching transaction details."
+        return "Error fetching transaction details.", None
 
 
 async def clear_tag_contexts(client, message: Message, user_id: int):
@@ -450,17 +456,11 @@ async def cancel_customization(client: FireflyParserBot, callback_query: Callbac
     await clear_tag_contexts(client, callback_query.message, callback_query.from_user.id)
     await clear_amount_contexts(client, callback_query.message, callback_query.from_user.id)
 
-    # Edit back to original transaction state with just View in Firefly and Customize buttons
     transaction_id = callback_query.data.removeprefix(CANCEL_BUTTON_PREFIX)
     firefly_api = FireflyApi()
-
-    transaction_details = await get_transaction_details_text(firefly_api, transaction_id)
+    transaction_details, amount = await get_transaction_details(firefly_api, transaction_id)
     link = firefly_api.transaction_show_url(transaction_id)
-
-    markup = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🔗 View in Firefly", url=link)],
-        [InlineKeyboardButton("⚙️ Customize Transaction", callback_data=f"{TRANSACTION_ID_PREFIX}{transaction_id}")]
-    ])
+    markup = transaction_reply_markup(transaction_id, link, amount)
 
     text = f"{transaction_details}\n\n**Transaction customization cancelled.**"
     await callback_query.message.edit_text(text, reply_markup=markup)

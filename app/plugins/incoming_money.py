@@ -416,16 +416,18 @@ async def create_income_transaction(_, callback_query: CallbackQuery) -> None:
         transaction = response['data']['attributes']['transactions'][0]
         link = firefly_api.transaction_show_url(transaction_id)
 
+        amount = f"{Decimal(str(transaction.get('amount'))):.2f}"
         details = (
             "**Incoming transaction created!**\n"
             f"**Description:** {transaction.get('description')}\n"
-            f"**Amount:** {Decimal(str(transaction.get('amount'))):.2f} {transaction.get('currency_code')}\n"
+            f"**Amount:** {amount} {transaction.get('currency_code')}\n"
             f"**Date & Time:** {transaction.get('date')}\n"
             f"**Source:** {transaction.get('source_name')}\n"
             f"**Destination:** {transaction.get('destination_name')}"
         )
         markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton("🔗 View in Firefly", url=link)]
+            [InlineKeyboardButton("🔗 View in Firefly", url=link)],
+            [InlineKeyboardButton("📋 Copy Amount", copy_text=amount)],
         ])
 
         await callback_query.message.edit_text(details, reply_markup=markup)

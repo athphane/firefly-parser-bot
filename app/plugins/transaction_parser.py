@@ -10,7 +10,7 @@ from pyrogram.types import InlineKeyboardButton, InlineKeyboardMarkup, Message
 from app import AI_PROVIDER_NAME, FireflyParserBot, TELEGRAM_ADMINS
 from app.models.parsed_transaction_message import ParsedTransactionMessage
 
-from app.plugins.transaction_customization import TRANSACTION_ID_PREFIX, discard_user_contexts
+from app.plugins.transaction_customization import discard_user_contexts, transaction_reply_markup
 from app.plugins.vendors import discard_vendor_contexts
 from app.plugins.transaction_utils import (
     TransactionExtractionResult,
@@ -27,6 +27,24 @@ async def reply_to_duplicate(message: Message, error: DuplicateTransaction):
         "This transaction is already in Firefly.",
         reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("View existing transaction", url=link)]]),
     )
+
+
+async def reply_to_created_transaction(message: Message, response: dict):
+    transaction = response['data']['attributes']['transactions'][0]
+    transaction_id = response['data']['id']
+
+    link = FireflyApi().transaction_show_url(transaction_id)
+
+    amount = f"{Decimal(str(transaction.get('amount'))):.2f}"
+    details = (
+        f"**Transaction created!**\n"
+        f"**Description:** {transaction.get('description')}\n"
+        f"**Amount:** {amount} {transaction.get('currency_code')}\n"
+        f"**Date & Time:** {transaction.get('date')}\n"
+        f"**Destination:** {transaction.get('destination_name')}"
+    )
+
+    await message.reply(details, reply_markup=transaction_reply_markup(transaction_id, link, amount))
 
 
 def build_error_report(
@@ -102,31 +120,8 @@ async def incoming_transaction_message(_, message: Message):
         )
         return
 
-    # Prepare a concise reply with transaction details and a button link using Pyrogram's InlineKeyboardMarkup
     try:
-        transaction = response['data']['attributes']['transactions'][0]
-        transaction_id = response['data']['id']
-
-        link = FireflyApi().transaction_show_url(transaction_id)
-
-        details = (
-            f"**Transaction created!**\n"
-            f"**Description:** {transaction.get('description')}\n"
-            f"**Amount:** {Decimal(str(transaction.get('amount'))):.2f} {transaction.get('currency_code')}\n"
-            f"**Date & Time:** {transaction.get('date')}\n"
-            f"**Destination:** {transaction.get('destination_name')}"
-        )
-
-        markup = InlineKeyboardMarkup([
-            [InlineKeyboardButton("🔗 View in Firefly", url=link)],
-            [InlineKeyboardButton("⚙️ Customize Transaction", callback_data=f"{TRANSACTION_ID_PREFIX}{transaction_id}")]
-        ])
-
-        await message.reply(
-            details,
-            reply_markup=markup,
-        )
-        return
+        await reply_to_created_transaction(message, response)
     except Exception:
         LOGS.exception("Could not parse the created text transaction response")
         await message.reply(
@@ -181,30 +176,8 @@ async def incoming_transfer_receipt(_, message: Message):
             )
             return
 
-        # Prepare a concise reply with transaction details and a button link using Pyrogram's InlineKeyboardMarkup
         try:
-            transaction = response['data']['attributes']['transactions'][0]
-            transaction_id = response['data']['id']
-
-            link = FireflyApi().transaction_show_url(transaction_id)
-
-            details = (
-                f"**Transaction created!**\n"
-                f"**Description:** {transaction.get('description')}\n"
-                f"**Amount:** {Decimal(str(transaction.get('amount'))):.2f} {transaction.get('currency_code')}\n"
-                f"**Date & Time:** {transaction.get('date')}\n"
-                f"**Destination:** {transaction.get('destination_name')}"
-            )
-
-            markup = InlineKeyboardMarkup([
-                [InlineKeyboardButton("🔗 View in Firefly", url=link)],
-                [InlineKeyboardButton("⚙️ Customize Transaction", callback_data=f"{TRANSACTION_ID_PREFIX}{transaction_id}")]
-            ])
-
-            await message.reply(
-                details,
-                reply_markup=markup,
-            )
+            await reply_to_created_transaction(message, response)
         except Exception:
             LOGS.exception("Could not parse the created photo transaction response")
             await message.reply(
